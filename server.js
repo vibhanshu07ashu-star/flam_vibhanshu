@@ -49,6 +49,13 @@ const geminiSchema = {
   required: ["flashcards", "quiz"]
 };
 
+// GET endpoint to check if API key is configured in the environment
+app.get('/api/key-status', (req, res) => {
+  res.json({
+    isKeyConfigured: !!process.env.GEMINI_API_KEY
+  });
+});
+
 // POST endpoint to handle generation
 app.post('/api/generate', async (req, res) => {
   const { topic, notes, difficulty, mode, numCards, numQuestions } = req.body;
@@ -125,33 +132,69 @@ You MUST follow the schema exactly.
 `;
 
     // Construct Gemini API call
-    // Using gemini-1.5-flash as the fast, cost-efficient model
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
+    // Using gemini-3.1-flash-lite as the fast, cost-efficient, and reliable model
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${apiKey}`;
     
-    const response = await fetch(geminiUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: promptText }
-            ]
-          }
-        ],
-        generationConfig: {
-          responseMimeType: "application/json",
-          responseSchema: geminiSchema,
-          temperature: 0.7
-        }
-      })
-    });
+    let response;
+    let retries = 3;
+    let delay = 1000;
+    let lastError = null;
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Gemini API returned status ${response.status}: ${errorText}`);
+    for (let i = 0; i < retries; i++) {
+      try {
+        response = await fetch(geminiUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: promptText }
+                ]
+              }
+            ],
+            generationConfig: {
+              responseMimeType: "application/json",
+              responseSchema: geminiSchema,
+              temperature: 0.7
+            }
+          })
+        });
+
+        if (response.ok) {
+          lastError = null;
+          break;
+        }
+
+        const errorText = await response.text();
+        lastError = new Error(`Gemini API returned status ${response.status}: ${errorText}`);
+        
+        console.warn(`Attempt ${i + 1} failed. Status: ${response.status}, Error: ${errorText}`);
+
+        if (response.status === 503 || response.status === 429 || response.status >= 500) {
+          if (i < retries - 1) {
+            await new Promise(resolve => setTimeout(resolve, delay));
+            delay *= 2;
+            continue;
+          }
+        }
+        break;
+      } catch (fetchErr) {
+        lastError = fetchErr;
+        console.warn(`Attempt ${i + 1} encountered connection error:`, fetchErr);
+        if (i < retries - 1) {
+          await new Promise(resolve => setTimeout(resolve, delay));
+          delay *= 2;
+          continue;
+        }
+        break;
+      }
+    }
+
+    if (lastError) {
+      throw lastError;
     }
 
     const data = await response.json();

@@ -19,9 +19,24 @@ export default function App() {
   const abortControllerRef = useRef(null);
 
   // Check if API key is present in localStorage or on load
-  const checkApiKey = () => {
+  const checkApiKey = async () => {
     const key = localStorage.getItem('gemini_api_key');
-    setIsKeyConfigured(!!key);
+    if (key) {
+      setIsKeyConfigured(true);
+      return;
+    }
+    try {
+      const response = await fetch('http://localhost:3001/api/key-status');
+      if (response.ok) {
+        const data = await response.json();
+        setIsKeyConfigured(!!data.isKeyConfigured);
+      } else {
+        setIsKeyConfigured(false);
+      }
+    } catch (err) {
+      console.warn("Failed to check backend API key status:", err);
+      setIsKeyConfigured(false);
+    }
   };
 
   useEffect(() => {
